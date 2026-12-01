@@ -1,0 +1,11 @@
+services:
+  binotel:
+    build: .
+    container_name: binotel
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PORT: "3000"
+    # Наружу порт не открываем — только localhost, доступ через nginx
+    ports:
+      - "127.0.0.1:3000:3000"
