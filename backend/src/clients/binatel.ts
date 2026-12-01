@@ -6,9 +6,10 @@ import { annotateHttpErrors, retryAfterMs } from '../utils/httpErrors'
 
 const SEVEN_LINE_BASE = 'https://1.7line.kz/wp-json/call-records/v1'
 const MAX_DAYS = 31
-const PAGE_CONCURRENCY = 3        // параллельных запросов страниц звонков (было 6 — 7Line отвечал 429)
+const PAGE_CONCURRENCY = 2        // параллельных запросов страниц звонков (было 6 — хостинг 7Line режет частые запросы 429)
+const PAGE_BATCH_DELAY_MS = 300   // пауза между пачками страниц, чтобы не «спамить» 7Line
 const CALLS_CACHE_TTL = 10 * 60_000
-const CALLS_PER_PAGE = 2000       // стандартный лимит выдачи 7Line на страницу (максимум 5000 — только по спецсогласованию)
+const CALLS_PER_PAGE = 5000       // максимум выдачи 7Line на страницу (по умолчанию 2000); меньше страниц — меньше запросов к их хостингу
 
 // Кэш списка звонков: при выгрузке архива частями каждый запрос иначе
 // заново выкачивал бы все ~400 страниц. Модульный — общий для всех роутов.
@@ -170,6 +171,7 @@ export class RealBinatelClient implements IBinatelClient {
         const batch = pages.slice(i, i + PAGE_CONCURRENCY)
         const results = await Promise.all(batch.map(p => this.getCallsPage(from, to, p)))
         results.forEach(data => all.push(...toCalls(data)))
+        if (i + PAGE_CONCURRENCY < pages.length) await sleep(PAGE_BATCH_DELAY_MS)
       }
       return all
     }
