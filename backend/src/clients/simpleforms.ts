@@ -3,6 +3,7 @@ import https from 'https'
 import AdmZip from 'adm-zip'
 import { config } from '../config'
 import { Project, SimpleForms_Form } from '../types'
+import { annotateHttpErrors, retryAfterMs } from '../utils/httpErrors'
 
 export function normalizePhone(raw: string): string {
   const digits = raw.replace(/\D/g, '')
@@ -25,6 +26,7 @@ export class SimpleformsClient {
       // SF API возвращает неполную цепочку SSL
       httpsAgent: new https.Agent({ rejectUnauthorized: false }),
     })
+    annotateHttpErrors(this.http, 'SimpleForms')
   }
 
   private params(extra?: Record<string, unknown>): Record<string, unknown> {
@@ -43,8 +45,10 @@ export class SimpleformsClient {
         const res = await this.http.get<T>(path, { params: this.params(params) })
         return res.data
       } catch (err: any) {
-        if (err?.response?.status === 503 && attempt < 4) {
-          await sleep(3000 * (attempt + 1)) // экспоненциальная задержка: 3, 6, 9, 12 сек
+        const status = err?.response?.status
+        if ((status === 503 || status === 429) && attempt < 4) {
+          // 429: уважаем Retry-After; иначе пауза 3, 6, 9, 12 сек
+          await sleep((status === 429 ? retryAfterMs(err) : null) ?? 3000 * (attempt + 1))
           continue
         }
         throw err

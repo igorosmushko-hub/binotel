@@ -2,10 +2,11 @@ import axios, { AxiosInstance } from 'axios'
 import { Readable } from 'stream'
 import { config } from '../config'
 import { BinatelCall } from '../types'
+import { annotateHttpErrors, retryAfterMs } from '../utils/httpErrors'
 
 const SEVEN_LINE_BASE = 'https://1.7line.kz/wp-json/call-records/v1'
 const MAX_DAYS = 31
-const PAGE_CONCURRENCY = 6        // параллельных запросов страниц звонков
+const PAGE_CONCURRENCY = 3        // параллельных запросов страниц звонков (было 6 — 7Line отвечал 429)
 const CALLS_CACHE_TTL = 10 * 60_000
 const CALLS_PER_PAGE = 2000       // стандартный лимит выдачи 7Line на страницу (максимум 5000 — только по спецсогласованию)
 
@@ -79,6 +80,7 @@ export class RealBinatelClient implements IBinatelClient {
       headers: { 'X-Api-Key': config.binatel.apiKey },
       timeout: 60_000,
     })
+    annotateHttpErrors(this.http, '7Line')
   }
 
   /**
@@ -109,16 +111,20 @@ export class RealBinatelClient implements IBinatelClient {
     return results
   }
 
-  // 7Line под нагрузкой периодически отвечает 5xx (508) — повторяем с паузой
+  // 7Line под нагрузкой периодически отвечает 5xx (508) и 429 — повторяем с паузой.
+  // При 429 уважаем Retry-After (если есть), иначе экспоненциальная пауза.
   private async getCallsPage(from: string, to: string, page: number, attempt = 0): Promise<SevenLineResponse> {
     try {
       const res = await this.http.get<SevenLineResponse>('/calls', {
         params: { from, to, per_page: CALLS_PER_PAGE, page },
       })
       return res.data
-    } catch (err) {
-      if (attempt < 3) {
-        await sleep(1000 * 2 ** attempt)
+    } catch (err: any) {
+      const status = err?.response?.status
+      const maxAttempts = status === 429 ? 5 : 3
+      if (attempt < maxAttempts) {
+        const wait = (status === 429 ? retryAfterMs(err) : null) ?? 1000 * 2 ** attempt
+        await sleep(wait)
         return this.getCallsPage(from, to, page, attempt + 1)
       }
       throw err
