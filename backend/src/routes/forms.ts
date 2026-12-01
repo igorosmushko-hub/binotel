@@ -35,7 +35,7 @@ router.get('/', async (req, res) => {
     res.json(records)
   } catch (err: any) {
     console.error('GET /api/forms error:', err.message)
-    res.status(500).json({ error: err.message })
+    res.status(err.status === 429 ? 429 : 500).json({ error: err.message })
   }
 })
 

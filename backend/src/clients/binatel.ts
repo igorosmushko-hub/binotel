@@ -14,6 +14,20 @@ const CALLS_PER_PAGE = 2000       // стандартный лимит выда�
 // заново выкачивал бы все ~400 страниц. Модульный — общий для всех роутов.
 let callsCache: { key: string; at: number; data: BinatelCall[] } | null = null
 
+// Если 7Line ответил 429 с длинным Retry-After — не ждём впустую и не долбим API:
+// помним время, до которого лимит действует, и сразу отдаём понятную ошибку.
+const MAX_INLINE_WAIT_MS = 30_000
+let rateLimitedUntil = 0
+
+function rateLimitError(untilMs: number): Error {
+  const mins = Math.max(1, Math.ceil((untilMs - Date.now()) / 60_000))
+  const err: any = new Error(
+    `7Line: превышен лимит запросов к списку звонков (429). Повторите через ~${mins} мин.`
+  )
+  err.status = 429
+  return err
+}
+
 function sleep(ms: number) {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
@@ -97,6 +111,7 @@ export class RealBinatelClient implements IBinatelClient {
     if (callsCache && callsCache.key === cacheKey && Date.now() - callsCache.at < CALLS_CACHE_TTL) {
       return callsCache.data
     }
+    if (Date.now() < rateLimitedUntil) throw rateLimitError(rateLimitedUntil)
 
     // Если диапазон > 31 дня — разбиваем на чанки
     const chunks = splitDateRange(from, to, MAX_DAYS)
@@ -121,6 +136,13 @@ export class RealBinatelClient implements IBinatelClient {
       return res.data
     } catch (err: any) {
       const status = err?.response?.status
+      if (status === 429) {
+        const full = retryAfterMs(err, Infinity)
+        if (full !== null && full > MAX_INLINE_WAIT_MS) {
+          rateLimitedUntil = Date.now() + full
+          throw rateLimitError(rateLimitedUntil)
+        }
+      }
       const maxAttempts = status === 429 ? 5 : 3
       if (attempt < maxAttempts) {
         const wait = (status === 429 ? retryAfterMs(err) : null) ?? 1000 * 2 ** attempt
