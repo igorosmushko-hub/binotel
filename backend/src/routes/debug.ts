@@ -1,8 +1,11 @@
 import { Router } from 'express'
 import { SimpleformsClient } from '../clients/simpleforms'
+import { createBinatelClient } from '../clients/binatel'
+import { formsDateRange } from '../services/matcher'
 
 const router = Router()
 const sf = new SimpleformsClient()
+const binatel = createBinatelClient()
 
 // GET /api/debug/columns?projectId=X — возвращает список столбцов первого globalOrder проекта
 router.get('/columns', async (req, res) => {
@@ -23,6 +26,45 @@ router.get('/columns', async (req, res) => {
     res.json({ globalOrderId: go.id, columns })
   } catch (err: any) {
     res.status(500).json({ error: err.message })
+  }
+})
+
+// GET /api/debug/match?projectIds=X — диагностика сопоставления анкет и звонков.
+// Возвращает только счётчики и ID (без телефонов).
+router.get('/match', async (req, res) => {
+  const ids = String(req.query.projectIds ?? '').split(',').map(s => s.trim()).filter(Boolean)
+  if (!ids.length) return res.status(400).json({ error: 'projectIds required' })
+  try {
+    const forms: any[] = []
+    for (const id of ids) {
+      const p = await sf.getProject(id)
+      forms.push(...(await sf.getForms(p.id, p.name)))
+    }
+    const range = formsDateRange(forms)
+    const calls = range ? await binatel.getCalls(range.from, range.to) : []
+
+    const realSessions = forms.map(f => f.sessionId).filter((s: string) => s && !/^test/i.test(s))
+    const generalIds = new Set(calls.map(c => c.generalCallId).filter(Boolean))
+    const callIds = new Set(calls.map(c => c.callId).filter(Boolean))
+    const callTimes = calls.map(c => c.callDate).filter(Boolean).sort()
+    const formTimes = forms.map(f => f.createdAt).filter(Boolean).sort()
+
+    res.json({
+      formsTotal: forms.length,
+      formsWithRealSession: realSessions.length,
+      formsDates: [formTimes[0], formTimes[formTimes.length - 1]],
+      callRange: range,
+      callsFetched: calls.length,
+      callsWithGeneralId: calls.filter(c => c.generalCallId).length,
+      callDates: [callTimes[0], callTimes[callTimes.length - 1]],
+      sessionFoundAsGeneralCallId: realSessions.filter((s: string) => generalIds.has(s)).length,
+      sessionFoundAsCallId: realSessions.filter((s: string) => callIds.has(s)).length,
+      sampleFormSessionIds: realSessions.slice(0, 5),
+      sampleCallGeneralIds: calls.slice(0, 5).map(c => c.generalCallId),
+      sampleCallIds: calls.slice(0, 5).map(c => c.callId),
+    })
+  } catch (err: any) {
+    res.status(err.status === 429 ? 429 : 500).json({ error: err.message })
   }
 })
 
