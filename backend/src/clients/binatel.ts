@@ -163,15 +163,28 @@ export class RealBinatelClient implements IBinatelClient {
 
     if (!first.hasMore) return all
 
-    if (first.total > 0) {
-      // Знаем общее число страниц — качаем их параллельно
-      const totalPages = Math.ceil(first.total / CALLS_PER_PAGE)
+    // Реальный размер страницы берём из ответа: 7Line может отдать меньше запрошенного per_page
+    // (например, 2000 вместо 5000) — тогда расчёт от CALLS_PER_PAGE недокачал бы звонки.
+    const pageSize = (first.items ?? []).length
+    if (first.total > 0 && pageSize > 0) {
+      const totalPages = Math.ceil(first.total / pageSize)
       const pages = Array.from({ length: totalPages - 1 }, (_, i) => i + 2)
+      let lastHasMore: boolean = first.hasMore
       for (let i = 0; i < pages.length; i += PAGE_CONCURRENCY) {
         const batch = pages.slice(i, i + PAGE_CONCURRENCY)
         const results = await Promise.all(batch.map(p => this.getCallsPage(from, to, p)))
         results.forEach(data => all.push(...toCalls(data)))
+        lastHasMore = results[results.length - 1].hasMore
         if (i + PAGE_CONCURRENCY < pages.length) await sleep(PAGE_BATCH_DELAY_MS)
+      }
+      // Страховка: если после расчётных страниц API всё ещё говорит hasMore — докачиваем по одной
+      let next = totalPages + 1
+      let guard = 0
+      while (lastHasMore && guard++ < 1000) {
+        await sleep(PAGE_BATCH_DELAY_MS)
+        const data = await this.getCallsPage(from, to, next++)
+        all.push(...toCalls(data))
+        lastHasMore = data.hasMore
       }
       return all
     }
