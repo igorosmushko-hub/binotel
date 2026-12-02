@@ -29,6 +29,28 @@ router.get('/columns', async (req, res) => {
   }
 })
 
+// GET /api/debug/report?projectId=X — создаёт отчёт и 20 раз (раз в 15 сек) показывает его сырой статус
+router.get('/report', async (req, res) => {
+  const { projectId } = req.query as { projectId?: string }
+  if (!projectId) return res.status(400).json({ error: 'projectId required' })
+  try {
+    const globalOrders = await sf.getGlobalOrders(projectId)
+    const out: any = { globalOrders: globalOrders.map((g: any) => ({ id: g.id, keys: Object.keys(g) })), polls: [] }
+    if (!globalOrders.length) return res.json(out)
+    const reportId = await sf.createReport(globalOrders[0].id)
+    out.reportId = reportId
+    for (let i = 0; i < 20; i++) {
+      const r: any = await sf.getReport(reportId)
+      out.polls.push({ t: i * 15, ...r, links: r.links?.length ? `${r.links.length} link(s)` : r.links })
+      if (r.isCompleted || r.isFailed) break
+      await new Promise(rs => setTimeout(rs, 15000))
+    }
+    res.json(out)
+  } catch (err: any) {
+    res.status(500).json({ error: err.message })
+  }
+})
+
 // GET /api/debug/match?projectIds=X — диагностика сопоставления анкет и звонков.
 // Возвращает только счётчики и ID (без телефонов).
 router.get('/match', async (req, res) => {
