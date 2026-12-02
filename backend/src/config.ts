@@ -14,5 +14,8 @@ export const config = {
     apiKey: process.env.BINATEL_API_KEY || '',
     apiBase: process.env.BINATEL_API_BASE || '',
   },
+  // Окно (мин) после конца звонка, в которое должна прийти анкета, чтобы считать звонок её звонком
+  // при сопоставлении по телефону (без SessionID). Подобрано по данным: верные пары — до ~8 мин.
+  matchWindowMin: parseInt(process.env.MATCH_WINDOW_MIN || '15', 10),
   port: parseInt(process.env.PORT || '3000', 10),
 }

@@ -53,18 +53,9 @@ export function createRecordingsArchive(
       const results = await Promise.all(batch.map(async record => {
         for (let attempt = 0; attempt < DOWNLOAD_RETRIES; attempt++) {
           try {
-            // Сначала запись конкретного звонка; для анкет, найденных по телефону, при неудаче —
-            // запись самого свежего звонка на этот номер (старое поведение).
-            let audioStream: Readable
-            try {
-              audioStream = await binatelClient.downloadRecordingByCallId(record.callId!)
-            } catch (err) {
-              if (record.matchedBy === 'phone' && record.phone) {
-                audioStream = await binatelClient.downloadRecording(record.phone)
-              } else {
-                throw err
-              }
-            }
+            // Только запись конкретного звонка. Фолбэка «последний звонок по номеру» нет сознательно:
+            // по одному номеру бывает много звонков, чужая запись в архиве недопустима.
+            const audioStream: Readable = await binatelClient.downloadRecordingByCallId(record.callId!)
             return { record, buf: await streamToBuffer(audioStream) }
           } catch (err) {
             if (attempt < DOWNLOAD_RETRIES - 1) {

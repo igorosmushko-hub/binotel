@@ -1,5 +1,6 @@
 import { SimpleForms_Form, BinatelCall, MatchedRecord } from '../types'
 import { normalizePhone } from '../clients/simpleforms'
+import { config } from '../config'
 
 const RANGE_PADDING_MS = 3 * 86_400_000 // ±3 дня вокруг дат анкет
 
@@ -27,8 +28,8 @@ function normalizePhone10(raw: string): string {
  *
  * 1. Основной ключ — SessionID из "Ссылки на заполнение" анкеты: он равен generalCallId звонка
  *    (проверено на проде: 190 из 196 звонков за двое суток). Точное совпадение, время не нужно.
- * 2. Если SessionID нет (старые проекты, CATI) — по последним 10 цифрам телефона и ближайшему
- *    по времени звонку, как раньше.
+ * 2. Если SessionID нет или звонок по нему не найден — по последним 10 цифрам телефона среди звонков,
+ *    попадающих во временное окно анкеты (см. config.matchWindowMin); иначе звонок не определён.
  */
 export function matchFormsWithCalls(
   forms: SimpleForms_Form[],
@@ -60,16 +61,26 @@ export function matchFormsWithCalls(
     }
 
     if (!bestCall) {
+      // Фолбэк по телефону — ТОЛЬКО со строгим условием по времени: анкета должна прийти
+      // в промежутке [начало звонка − 1 мин; конец звонка + окно]. Иначе звонок не определён
+      // (лучше пропуск, чем чужая запись). Из подходящих берём ближайший по концу звонка.
       const phoneKey = normalizePhone10(form.phone)
       const matchingCalls = phoneKey ? callsByPhone.get(phoneKey) ?? [] : []
-      if (matchingCalls.length > 0) {
-        const formTime = new Date(form.createdAt).getTime()
-        bestCall = matchingCalls.reduce((best, call) => {
-          const callTime = new Date(call.callDate).getTime()
-          const bestTime = new Date(best.callDate).getTime()
-          return Math.abs(callTime - formTime) < Math.abs(bestTime - formTime) ? call : best
+      const formTime = new Date(form.createdAt).getTime()
+      if (matchingCalls.length > 0 && Number.isFinite(formTime)) {
+        const windowMs = config.matchWindowMin * 60_000
+        const SKEW_MS = 60_000
+        const callEnd = (c: BinatelCall) => new Date(c.callDate).getTime() + (c.duration || 0) * 1000
+        const inWindow = matchingCalls.filter(c => {
+          const start = new Date(c.callDate).getTime()
+          return Number.isFinite(start) && formTime >= start - SKEW_MS && formTime <= callEnd(c) + windowMs
         })
-        matchedBy = 'phone'
+        if (inWindow.length > 0) {
+          bestCall = inWindow.reduce((best, c) =>
+            Math.abs(formTime - callEnd(c)) < Math.abs(formTime - callEnd(best)) ? c : best
+          )
+          matchedBy = 'phone'
+        }
       }
     }
 

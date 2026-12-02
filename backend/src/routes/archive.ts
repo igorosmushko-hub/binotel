@@ -123,7 +123,7 @@ router.post('/', async (req, res) => {
       notFound.forEach(n => reportLines.push(`  ${n}`))
     }
     if (noCall.length) {
-      reportLines.push('', `Анкеты без сопоставленного звонка (${noCall.length}):`)
+      reportLines.push('', `Анкеты, для которых звонок не определён (${noCall.length}) — нет звонка по SessionID и нет звонка по телефону в допустимое время после анкеты:`)
       noCall.forEach(r => reportLines.push(`  №${r.formNumber} (${r.formId})`))
     }
 
