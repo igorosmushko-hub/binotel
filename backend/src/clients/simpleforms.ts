@@ -58,8 +58,21 @@ export class SimpleformsClient {
   }
 
   private async post<T>(path: string, body: object): Promise<T> {
-    const res = await this.http.post<T>(path, body, { params: this.params() })
-    return res.data
+    // Создание отчёта безопасно повторять (худший случай — лишний отчёт). Шлюз SimpleForms иногда отдаёт 502/503/504.
+    for (let attempt = 0; attempt < 6; attempt++) {
+      try {
+        const res = await this.http.post<T>(path, body, { params: this.params() })
+        return res.data
+      } catch (err: any) {
+        const status = err?.response?.status
+        if ([429, 502, 503, 504].includes(status) && attempt < 5) {
+          await sleep((status === 429 ? retryAfterMs(err) : null) ?? 5000 * (attempt + 1))
+          continue
+        }
+        throw err
+      }
+    }
+    throw new Error(`POST ${path} failed after 6 attempts`)
   }
 
   private async getAllPages<T>(path: string, params?: Record<string, unknown>, pageSize = 50): Promise<T[]> {
@@ -121,8 +134,18 @@ export class SimpleformsClient {
 
   async waitForReport(reportId: string, timeoutMs = config.simpleforms.reportTimeoutMs, pollMs = 5_000): Promise<any> {
     const deadline = Date.now() + timeoutMs
+    let errors = 0
     while (Date.now() < deadline) {
-      const report = await this.getReport(reportId)
+      let report: any
+      try {
+        report = await this.getReport(reportId)
+        errors = 0
+      } catch (err: any) {
+        // Временный сбой шлюза во время долгого ожидания — не повод бросать отчёт
+        if (++errors >= 6) throw err
+        await sleep(pollMs * 2)
+        continue
+      }
       if (report.isCompleted) return report
       if (report.isFailed) throw new Error(`Report ${reportId} failed`)
       await sleep(pollMs)
