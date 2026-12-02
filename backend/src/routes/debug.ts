@@ -133,6 +133,9 @@ router.get('/match', async (req, res) => {
       while (lo < hi) { const m = (lo + hi) >> 1; if (sortedIds[m] < n) lo = m + 1; else hi = m }
       return { below: lo > 0 ? sortedIds[lo - 1] : null, above: lo < sortedIds.length ? sortedIds[lo] : null }
     }
+    const skipped: Map<string, string> = (binatel as any).skippedNotReady ?? new Map()
+    let unmatchedTotal = 0, unmatchedInSkipped = 0
+    const skippedKinds: Record<string, number> = {}
     const byDay: Record<string, { total: number; found: number }> = {}
     const unmatchedSample: any[] = []
     for (const f of forms as any[]) {
@@ -141,9 +144,14 @@ router.get('/match', async (req, res) => {
       byDay[day] ??= { total: 0, found: 0 }
       byDay[day].total++
       if (generalIds.has(f.sessionId)) byDay[day].found++
-      else if (unmatchedSample.length < 8) {
-        const nb = neighbours(Number(f.sessionId))
-        unmatchedSample.push({ session: f.sessionId, formDay: day, nearestBelow: nb.below, nearestAbove: nb.above })
+      else {
+        unmatchedTotal++
+        const sk = skipped.get(String(f.sessionId))
+        if (sk) { unmatchedInSkipped++; skippedKinds[sk] = (skippedKinds[sk] ?? 0) + 1 }
+        if (unmatchedSample.length < 8) {
+          const nb = neighbours(Number(f.sessionId))
+          unmatchedSample.push({ session: f.sessionId, formDay: day, nearestBelow: nb.below, nearestAbove: nb.above, skippedNotReady: sk ?? null })
+        }
       }
     }
 
@@ -159,6 +167,7 @@ router.get('/match', async (req, res) => {
       startVsCallStartMin: count(startDeltas.map(String)),
       sessionByDay: Object.entries(byDay).sort().map(([day, v]) => `${day}: анкет ${v.total}, найдено ${v.found}`),
       sessionUnmatchedSample: unmatchedSample,
+      sessionUnmatchedStats: { unmatchedTotal, unmatchedInSkipped, skippedKinds, totalSkippedNotReady: skipped.size },
       targetedUnmatched,
       phoneCheck: {
         formsWithPhone: formsWithPhone.length,

@@ -154,9 +154,19 @@ export class RealBinatelClient implements IBinatelClient {
     }
   }
 
+  /** Звонки, отброшенные из-за downloadReady != true (для диагностики): generalCallId -> "downloadReady/длительность" */
+  public skippedNotReady = new Map<string, string>()
+
   private async fetchPage(from: string, to: string): Promise<BinatelCall[]> {
-    const toCalls = (data: SevenLineResponse) =>
-      (data.items ?? []).filter(c => c.downloadReady === true).map(mapCall)
+    const toCalls = (data: SevenLineResponse) => {
+      const items = data.items ?? []
+      for (const c of items) {
+        if (c.downloadReady !== true && this.skippedNotReady.size < 50000) {
+          this.skippedNotReady.set(String(c.generalCallId ?? ''), `ready=${String(c.downloadReady)} talk=${c.talkDurationSec ?? c.billsec ?? '?'}`)
+        }
+      }
+      return items.filter(c => c.downloadReady === true).map(mapCall)
+    }
 
     const first = await this.getCallsPage(from, to, 1)
     const all: BinatelCall[] = toCalls(first)
