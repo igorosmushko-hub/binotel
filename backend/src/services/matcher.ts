@@ -3,6 +3,9 @@ import { normalizePhone } from '../clients/simpleforms'
 import { config } from '../config'
 
 const RANGE_PADDING_MS = 3 * 86_400_000 // ±3 дня вокруг дат анкет
+const SKEW_MS = 60_000                  // допуск на рассинхрон часов, мс
+const START_BEFORE_MS = 2 * 60_000      // «Время начала» анкеты может быть чуть раньше начала звонка
+const START_AFTER_MS = 8 * 60_000       // ...и до 8 мин позже (по данным: 0–6)
 
 /**
  * Диапазон дат для загрузки звонков: от самой ранней до самой поздней анкеты
@@ -29,7 +32,8 @@ function normalizePhone10(raw: string): string {
  * 1. Основной ключ — SessionID из "Ссылки на заполнение" анкеты: он равен generalCallId звонка
  *    (проверено на проде: 190 из 196 звонков за двое суток). Точное совпадение, время не нужно.
  * 2. Если SessionID нет или звонок по нему не найден — по последним 10 цифрам телефона среди звонков,
- *    попадающих во временное окно анкеты (см. config.matchWindowMin); иначе звонок не определён.
+ *    у которых либо анкета пришла вскоре после конца (config.matchWindowMin), либо «Время начала»
+ *    анкеты совпало с началом звонка; иначе звонок не определён.
  */
 export function matchFormsWithCalls(
   forms: SimpleForms_Form[],
@@ -67,18 +71,37 @@ export function matchFormsWithCalls(
       const phoneKey = normalizePhone10(form.phone)
       const matchingCalls = phoneKey ? callsByPhone.get(phoneKey) ?? [] : []
       const formTime = new Date(form.createdAt).getTime()
-      if (matchingCalls.length > 0 && Number.isFinite(formTime)) {
+      const formStart = form.startedAt ? new Date(form.startedAt).getTime() : NaN
+      if (matchingCalls.length > 0) {
         const windowMs = config.matchWindowMin * 60_000
-        const SKEW_MS = 60_000
-        const callEnd = (c: BinatelCall) => new Date(c.callDate).getTime() + (c.duration || 0) * 1000
-        const inWindow = matchingCalls.filter(c => {
-          const start = new Date(c.callDate).getTime()
-          return Number.isFinite(start) && formTime >= start - SKEW_MS && formTime <= callEnd(c) + windowMs
-        })
-        if (inWindow.length > 0) {
-          bestCall = inWindow.reduce((best, c) =>
-            Math.abs(formTime - callEnd(c)) < Math.abs(formTime - callEnd(best)) ? c : best
-          )
+        const callStart = (c: BinatelCall) => new Date(c.callDate).getTime()
+        const callEnd = (c: BinatelCall) => callStart(c) + (c.duration || 0) * 1000
+
+        // Признак А: анкета пришла на сервер в промежутке [начало звонка − 1 мин; конец звонка + окно]
+        const byArrival = (c: BinatelCall) =>
+          Number.isFinite(formTime) && Number.isFinite(callStart(c)) &&
+          formTime >= callStart(c) - SKEW_MS && formTime <= callEnd(c) + windowMs
+        // Признак Б: «Время начала» анкеты совпало с началом звонка (по данным: 0–6 мин, обычно 1).
+        // Не зависит от задержки отправки анкеты на сервер.
+        const byStart = (c: BinatelCall) =>
+          Number.isFinite(formStart) && Number.isFinite(callStart(c)) &&
+          formStart >= callStart(c) - START_BEFORE_MS && formStart <= callStart(c) + START_AFTER_MS
+
+        const candidates = matchingCalls.filter(c => byArrival(c) || byStart(c))
+        if (candidates.length > 0) {
+          // Лучший: сначала те, что подходят по обоим признакам, затем ближайший по началу (если оно есть),
+          // иначе ближайший по концу звонка.
+          const score = (c: BinatelCall) => {
+            const both = byArrival(c) && byStart(c) ? 0 : 1
+            const dist = Number.isFinite(formStart)
+              ? Math.abs(formStart - callStart(c))
+              : Math.abs(formTime - callEnd(c))
+            return [both, dist] as const
+          }
+          bestCall = candidates.reduce((best, c) => {
+            const a = score(c), b = score(best)
+            return a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]) ? c : best
+          })
           matchedBy = 'phone'
         }
       }
