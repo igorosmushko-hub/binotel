@@ -84,7 +84,31 @@ router.get('/match', async (req, res) => {
         return { formNumber: r.formNumber, formCreatedAt: r.formCreatedAt, callsOnPhone: (callsByKey.get(key10(r.phone)) ?? []).length, nearestCalls: near }
       })
 
+    // Числовые SessionID анкет: сколько нашлось среди звонков по дням создания анкеты,
+    // и для ненайденных — ближайшие номера звонков в выгрузке (есть ли «дыра»)
+    const sortedIds = calls.map(c => Number(c.generalCallId)).filter(Number.isFinite).sort((a, b) => a - b)
+    const neighbours = (n: number) => {
+      let lo = 0, hi = sortedIds.length
+      while (lo < hi) { const m = (lo + hi) >> 1; if (sortedIds[m] < n) lo = m + 1; else hi = m }
+      return { below: lo > 0 ? sortedIds[lo - 1] : null, above: lo < sortedIds.length ? sortedIds[lo] : null }
+    }
+    const byDay: Record<string, { total: number; found: number }> = {}
+    const unmatchedSample: any[] = []
+    for (const f of forms as any[]) {
+      if (!/^\d+$/.test(String(f.sessionId ?? ''))) continue
+      const day = String(f.createdAt).slice(0, 10)
+      byDay[day] ??= { total: 0, found: 0 }
+      byDay[day].total++
+      if (generalIds.has(f.sessionId)) byDay[day].found++
+      else if (unmatchedSample.length < 8) {
+        const nb = neighbours(Number(f.sessionId))
+        unmatchedSample.push({ session: f.sessionId, formDay: day, nearestBelow: nb.below, nearestAbove: nb.above })
+      }
+    }
+
     res.json({
+      sessionByDay: Object.entries(byDay).sort().map(([day, v]) => `${day}: анкет ${v.total}, найдено ${v.found}`),
+      sessionUnmatchedSample: unmatchedSample,
       targetedUnmatched,
       phoneCheck: {
         formsWithPhone: formsWithPhone.length,
