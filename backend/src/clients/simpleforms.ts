@@ -12,6 +12,17 @@ export function normalizePhone(raw: string): string {
   return digits // fallback
 }
 
+// Отчёты SimpleForms по крупным заказам формируются десятки минут. Чтобы повторные запросы не
+// создавали новые отчёты (и не удлиняли очередь), запоминаем отчёт по заказу и переиспользуем его:
+// пока не готов — до 60 мин; после готовности — 5 мин (чтобы не отдавать устаревшие данные).
+const PENDING_REUSE_MS = 60 * 60_000
+const DONE_REUSE_MS = 5 * 60_000
+const reportCache = new Map<string, { reportId: string; createdAt: number; completedAt?: number }>()
+
+export function seedReport(globalOrderId: string, reportId: string) {
+  reportCache.set(globalOrderId, { reportId, createdAt: Date.now(), completedAt: Date.now() })
+}
+
 export class SimpleformsClient {
   private http: AxiosInstance
 
@@ -188,8 +199,24 @@ export class SimpleformsClient {
       // Ошибки НЕ глотаем: молчаливый пропуск отчёта давал неполный (или пустой) список анкет,
       // а значит — неполные архивы без какого-либо предупреждения.
       try {
-        const reportId = await this.createReport(go.id)
-        const report = await this.waitForReport(reportId)
+        const cached = reportCache.get(go.id)
+        const fresh = cached && (cached.completedAt ? Date.now() - cached.completedAt < DONE_REUSE_MS : Date.now() - cached.createdAt < PENDING_REUSE_MS)
+        let reportId: string
+        if (cached && fresh) {
+          reportId = cached.reportId
+        } else {
+          reportId = await this.createReport(go.id)
+          reportCache.set(go.id, { reportId, createdAt: Date.now() })
+        }
+        let report: any
+        try {
+          report = await this.waitForReport(reportId)
+        } catch (e: any) {
+          if (/failed/.test(e.message)) reportCache.delete(go.id) // упавший отчёт не переиспользуем
+          throw e
+        }
+        const entry = reportCache.get(go.id)
+        if (entry && !entry.completedAt) entry.completedAt = Date.now()
         const zipUrl: string = report.links?.[0]
         if (!zipUrl) throw new Error('отчёт готов, но без ссылки на файл')
 

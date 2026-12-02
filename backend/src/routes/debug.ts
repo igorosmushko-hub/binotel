@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { SimpleformsClient, normalizePhone } from '../clients/simpleforms'
+import { SimpleformsClient, normalizePhone, seedReport } from '../clients/simpleforms'
 import { createBinatelClient } from '../clients/binatel'
 import { formsDateRange, matchFormsWithCalls } from '../services/matcher'
 
@@ -69,6 +69,9 @@ router.get('/report', async (req, res) => {
 router.get('/match', async (req, res) => {
   const ids = String(req.query.projectIds ?? '').split(',').map(s => s.trim()).filter(Boolean)
   if (!ids.length) return res.status(400).json({ error: 'projectIds required' })
+  // ?seed=<globalOrderId>:<reportId> — использовать уже готовый отчёт вместо создания нового
+  const seed = String(req.query.seed ?? '')
+  if (seed.includes(':')) { const [go, rep] = seed.split(':'); seedReport(go.trim(), rep.trim()) }
   try {
     const forms: any[] = []
     for (const id of ids) {
