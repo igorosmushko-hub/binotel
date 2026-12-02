@@ -9,6 +9,8 @@ export const config = {
     apiBase: process.env.SIMPLEFORMS_API_BASE || 'https://api.simpleforms.ru',
     apiVersion: process.env.SIMPLEFORMS_API_VERSION || '1.0',
     timezoneOffset: process.env.TIMEZONE_OFFSET || '+05:00',
+    // Сколько ждать формирования отчёта SimpleForms по заказу (большие проекты — несколько минут)
+    reportTimeoutMs: parseInt(process.env.SF_REPORT_TIMEOUT_MS || '600000', 10),
   },
   binatel: {
     apiKey: process.env.BINATEL_API_KEY || '',

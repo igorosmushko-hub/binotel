@@ -119,7 +119,7 @@ export class SimpleformsClient {
     return this.get(`/api/reports/${reportId}`)
   }
 
-  async waitForReport(reportId: string, timeoutMs = 120_000, pollMs = 5_000): Promise<any> {
+  async waitForReport(reportId: string, timeoutMs = config.simpleforms.reportTimeoutMs, pollMs = 5_000): Promise<any> {
     const deadline = Date.now() + timeoutMs
     while (Date.now() < deadline) {
       const report = await this.getReport(reportId)
@@ -162,17 +162,20 @@ export class SimpleformsClient {
     const allForms: SimpleForms_Form[] = []
 
     for (const go of globalOrders) {
+      // Ошибки НЕ глотаем: молчаливый пропуск отчёта давал неполный (или пустой) список анкет,
+      // а значит — неполные архивы без какого-либо предупреждения.
       try {
         const reportId = await this.createReport(go.id)
         const report = await this.waitForReport(reportId)
         const zipUrl: string = report.links?.[0]
-        if (!zipUrl) continue
+        if (!zipUrl) throw new Error('отчёт готов, но без ссылки на файл')
 
         const { columns, rows } = await this.downloadReportZip(zipUrl)
         const forms = parseColumnarForms(rows, columns, projectId, projectName)
         allForms.push(...forms)
       } catch (err: any) {
         console.error(`Report error for globalOrder ${go.id}:`, err.message)
+        throw new Error(`SimpleForms: не удалось получить отчёт по проекту «${projectName}» (заказ ${go.id}): ${err.message}`)
       }
     }
 
