@@ -1,5 +1,5 @@
 import { Router } from 'express'
-import { SimpleformsClient } from '../clients/simpleforms'
+import { SimpleformsClient, normalizePhone } from '../clients/simpleforms'
 import { createBinatelClient } from '../clients/binatel'
 import { formsDateRange } from '../services/matcher'
 
@@ -49,7 +49,27 @@ router.get('/match', async (req, res) => {
     const callTimes = calls.map(c => c.callDate).filter(Boolean).sort()
     const formTimes = forms.map(f => f.createdAt).filter(Boolean).sort()
 
+    // Сравнение по телефону (последние 10 цифр) — без вывода самих номеров
+    const key10 = (raw: string) => normalizePhone(String(raw ?? '')).slice(-10)
+    const shape = (raw: string) => String(raw ?? '').replace(/\d/g, '9')
+    const count = (arr: string[]) => {
+      const m: Record<string, number> = {}
+      arr.forEach(x => { m[x] = (m[x] ?? 0) + 1 })
+      return Object.entries(m).sort((a, b) => b[1] - a[1]).slice(0, 5)
+    }
+    const callPhoneKeys = new Set(calls.map(c => key10(c.phone)).filter(k => k.length === 10))
+    const formsWithPhone = forms.filter((f: any) => key10(f.phone).length === 10)
+    const phoneHits = formsWithPhone.filter((f: any) => callPhoneKeys.has(key10(f.phone)))
+
     res.json({
+      phoneCheck: {
+        formsWithPhone: formsWithPhone.length,
+        formsPhoneFoundInCalls: phoneHits.length,
+        callsWithPhone: calls.filter(c => key10(c.phone).length === 10).length,
+        distinctCallPhones: callPhoneKeys.size,
+        formPhoneShapes: count(forms.map((f: any) => shape(f.phone))),
+        callPhoneShapes: count(calls.map(c => shape(c.phone))),
+      },
       formsTotal: forms.length,
       formsWithRealSession: realSessions.length,
       formsDates: [formTimes[0], formTimes[formTimes.length - 1]],
