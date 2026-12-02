@@ -1,7 +1,7 @@
 import { Router } from 'express'
 import { SimpleformsClient, normalizePhone } from '../clients/simpleforms'
 import { createBinatelClient } from '../clients/binatel'
-import { formsDateRange } from '../services/matcher'
+import { formsDateRange, matchFormsWithCalls } from '../services/matcher'
 
 const router = Router()
 const sf = new SimpleformsClient()
@@ -61,7 +61,31 @@ router.get('/match', async (req, res) => {
     const formsWithPhone = forms.filter((f: any) => key10(f.phone).length === 10)
     const phoneHits = formsWithPhone.filter((f: any) => callPhoneKeys.has(key10(f.phone)))
 
+    // Целевые анкеты с телефоном, для которых звонок НЕ определён: ближайшие звонки на этот номер
+    // и на сколько минут анкета отстоит от конца каждого (минус = анкета раньше конца звонка).
+    const matched = matchFormsWithCalls(forms, calls)
+    const callsByKey = new Map<string, typeof calls>()
+    for (const c of calls) {
+      const k = key10(c.phone)
+      if (k.length === 10) callsByKey.set(k, [...(callsByKey.get(k) ?? []), c])
+    }
+    const targetedUnmatched = matched
+      .filter(r => r.formStatus === 'targeted' && !r.callId && key10(r.phone).length === 10)
+      .map(r => {
+        const t = new Date(r.formCreatedAt).getTime()
+        const near = (callsByKey.get(key10(r.phone)) ?? [])
+          .map(c => ({
+            callId: c.callId,
+            talkSec: c.duration,
+            deltaMin: Math.round((t - (new Date(c.callDate).getTime() + (c.duration || 0) * 1000)) / 6000) / 10,
+          }))
+          .sort((a, b) => Math.abs(a.deltaMin) - Math.abs(b.deltaMin))
+          .slice(0, 4)
+        return { formNumber: r.formNumber, formCreatedAt: r.formCreatedAt, callsOnPhone: (callsByKey.get(key10(r.phone)) ?? []).length, nearestCalls: near }
+      })
+
     res.json({
+      targetedUnmatched,
       phoneCheck: {
         formsWithPhone: formsWithPhone.length,
         formsPhoneFoundInCalls: phoneHits.length,
