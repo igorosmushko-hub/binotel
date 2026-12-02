@@ -7,6 +7,7 @@ export interface SimpleForms_Form {
   sessionId: string    // SessionID из ссылки на заполнение (= generalCallId звонка 7Line); '' если нет
   status: string       // "targeted" | "nontargeted" | "incomplete" | "defect" | "unknown"
   createdAt: string
+  startedAt?: string   // «Время начала» анкеты (ISO, разобрано как UTC — пояс колонки не подтверждён)
 }
 
 export interface BinatelCall {

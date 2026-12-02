@@ -64,6 +64,7 @@ router.get('/match', async (req, res) => {
     // Целевые анкеты с телефоном, для которых звонок НЕ определён: ближайшие звонки на этот номер
     // и на сколько минут анкета отстоит от конца каждого (минус = анкета раньше конца звонка).
     const matched = matchFormsWithCalls(forms, calls)
+    const formById = new Map((forms as any[]).map(f => [f.id, f]))
     const callsByKey = new Map<string, typeof calls>()
     for (const c of calls) {
       const k = key10(c.phone)
@@ -78,6 +79,8 @@ router.get('/match', async (req, res) => {
             callId: c.callId,
             talkSec: c.duration,
             deltaMin: Math.round((t - (new Date(c.callDate).getTime() + (c.duration || 0) * 1000)) / 6000) / 10,
+            // «Время начала» анкеты минус начало звонка (мин): рядом с 0 — анкета заполнялась во время этого звонка
+            startDeltaMin: Math.round((new Date((formById.get(r.formId) as any)?.startedAt).getTime() - new Date(c.callDate).getTime()) / 6000) / 10,
           }))
           .sort((a, b) => Math.abs(a.deltaMin) - Math.abs(b.deltaMin))
           .slice(0, 4)
@@ -106,7 +109,16 @@ router.get('/match', async (req, res) => {
       }
     }
 
+    // Для уже найденных (строго) пар: «Время начала» анкеты − начало звонка, мин. По этому распределению
+    // видно часовой пояс колонки и насколько «Время начала» можно использовать как точный признак.
+    const startDeltas = matched.filter(r => r.callId).map(r => {
+      const f: any = formById.get(r.formId)
+      const st = new Date(f?.startedAt).getTime()
+      return Number.isFinite(st) ? Math.round((st - new Date(r.callDate!).getTime()) / 60000) : null
+    }).filter((x): x is number => x !== null)
+
     res.json({
+      startVsCallStartMin: count(startDeltas.map(String)),
       sessionByDay: Object.entries(byDay).sort().map(([day, v]) => `${day}: анкет ${v.total}, найдено ${v.found}`),
       sessionUnmatchedSample: unmatchedSample,
       targetedUnmatched,

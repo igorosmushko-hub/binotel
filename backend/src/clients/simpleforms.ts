@@ -215,6 +215,7 @@ function parseColumnarForms(
       sessionId:   link.sessionId ?? '',
       status:      mapStatus(row[idxTargeted], row[idxCheck]),
       createdAt:   parseRuDate(rawDate),
+      startedAt:   idxDateStart >= 0 ? parseRuDate(String(row[idxDateStart] ?? '')) : '',
     }
   }).filter(f => f.id)
 }
