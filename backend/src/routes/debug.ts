@@ -31,7 +31,20 @@ router.get('/columns', async (req, res) => {
 
 // GET /api/debug/report?projectId=X — создаёт отчёт и 20 раз (раз в 15 сек) показывает его сырой статус
 router.get('/report', async (req, res) => {
-  const { projectId } = req.query as { projectId?: string }
+  const { projectId, reportIds } = req.query as { projectId?: string; reportIds?: string }
+  // ?reportIds=a,b,c — только посмотреть статус уже созданных отчётов (новые не создаём)
+  if (reportIds) {
+    try {
+      const out: any[] = []
+      for (const id of reportIds.split(',').map(x => x.trim()).filter(Boolean)) {
+        const r: any = await sf.getReport(id)
+        out.push({ ...r, links: r.links?.length ? `${r.links.length} link(s)` : r.links })
+      }
+      return res.json(out)
+    } catch (err: any) {
+      return res.status(500).json({ error: err.message })
+    }
+  }
   if (!projectId) return res.status(400).json({ error: 'projectId required' })
   try {
     const globalOrders = await sf.getGlobalOrders(projectId)
